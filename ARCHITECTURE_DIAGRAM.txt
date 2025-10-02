@@ -1,0 +1,270 @@
+# TS2 Remote Download Feature - Architecture Diagram
+
+## Component Architecture
+
+┌─────────────────────────────────────────────────────────────────────────┐
+│                           TS2 Application                                │
+└─────────────────────────────────────────────────────────────────────────┘
+                                    │
+                                    │
+        ┌───────────────────────────┴───────────────────────────┐
+        │                                                         │
+        │                    Main Window                          │
+        │                 (mainwindow.py)                         │
+        │                                                         │
+        │  ┌──────────────────────────────────────────────┐     │
+        │  │  File Menu                                    │     │
+        │  │  • Open                                       │     │
+        │  │  • Recent                                     │     │
+        │  │  • Download Simulations (Ctrl+D) ◄─── NEW!   │     │
+        │  │  • Save Game                                  │     │
+        │  │  • Properties                                 │     │
+        │  │  • Quit                                       │     │
+        │  └──────────────────────────────────────────────┘     │
+        │                      │                                  │
+        └──────────────────────┼──────────────────────────────────┘
+                               │
+                               │ opens
+                               ▼
+        ┌───────────────────────────────────────────────────────┐
+        │      DownloadSimulationDialog (dialogs.py)            │
+        ├───────────────────────────────────────────────────────┤
+        │                                                         │
+        │  [Server URL: ________________________] [Refresh List] │
+        │                                                         │
+        │  ┌───────────────────────────────────────────────┐   │
+        │  │ Name            │ Description        │ Size   │   │
+        │  ├───────────────────────────────────────────────┤   │
+        │  │ Liverpool St    │ Complex station... │ 125 KB │   │
+        │  │ Drain Junction  │ Junction scenario  │  89 KB │   │
+        │  │ Signal Test     │ Simple test...     │  45 KB │   │
+        │  └───────────────────────────────────────────────┘   │
+        │                                                         │
+        │  Status: Downloading test.ts2...                       │
+        │  [████████████████░░░░░░░░] 75%                       │
+        │                                                         │
+        │  [Download Selected] [Settings] [Close]                │
+        │                                                         │
+        └──────────────┬─────────────────────┬────────────────────┘
+                       │                     │
+                       │ uses                │ opens
+                       ▼                     ▼
+    ┌──────────────────────────┐   ┌──────────────────────────┐
+    │   DownloadManager        │   │ NetworkSettingsDialog    │
+    │  (downloadmanager.py)    │   │     (dialogs.py)         │
+    ├──────────────────────────┤   ├──────────────────────────┤
+    │                          │   │                          │
+    │ • fetch_simulation_list()│   │ • Server URL             │
+    │ • download_simulation()  │   │ • Download Directory     │
+    │ • verify_file_integrity()│   │ • Connection Timeout     │
+    │ • progress tracking      │   │ • Auto-check Updates     │
+    │                          │   │                          │
+    │ Signals:                 │   │ [Browse...] buttons      │
+    │ • listFetched           │   │ [OK] [Cancel]            │
+    │ • progressChanged       │   │                          │
+    │ • downloadComplete      │   └────────┬─────────────────┘
+    │ • downloadError         │            │ reads/writes
+    │                          │            │
+    └──────────┬───────────────┘            │
+               │                             │
+               │ uses                        │
+               ▼                             ▼
+    ┌──────────────────────────────────────────────────────────┐
+    │              XSettings (xsettings.py)                     │
+    ├──────────────────────────────────────────────────────────┤
+    │                                                            │
+    │  Network Settings:                                         │
+    │  • get/set_server_url()                                   │
+    │  • get/set_download_dir()                                 │
+    │  • get/set_connection_timeout()                           │
+    │  • get/set_auto_check_updates()                           │
+    │                                                            │
+    │  Window Settings (FIXED):                                 │
+    │  • save/restore_window()                                  │
+    │  • save/restore_splitter()                                │
+    │  • save/restore_tree()                                    │
+    │                                                            │
+    │  Recent Files (IMPROVED):                                 │
+    │  • get_recent() - with error handling                     │
+    │  • add_recent() - with deduplication                      │
+    │                                                            │
+    │  Storage: Qt QSettings (persistent)                       │
+    │                                                            │
+    └──────────────────┬───────────────────────────────────────┘
+                       │
+                       │ stores to
+                       ▼
+            ┌──────────────────────┐
+            │   QSettings Storage   │
+            │  (OS-specific)        │
+            ├───────────────────────┤
+            │ Windows: Registry     │
+            │ Linux: ~/.config      │
+            │ macOS: ~/Library/...  │
+            └───────────────────────┘
+
+
+## Network Flow
+
+┌──────────┐        1. User clicks "Refresh List"         ┌──────────┐
+│          │─────────────────────────────────────────────>│          │
+│  TS2 UI  │                                               │  Server  │
+│          │<─────────────────────────────────────────────│          │
+└──────────┘   2. Server returns simulations.json         └──────────┘
+     │
+     │ 3. Parse and display
+     ▼
+┌──────────────────────────────────────┐
+│  Name         │ Description │ Size   │
+├──────────────────────────────────────┤
+│  Simulation 1 │ ...         │ 125 KB │
+│  Simulation 2 │ ...         │  89 KB │
+└──────────────────────────────────────┘
+     │
+     │ 4. User selects and clicks "Download"
+     ▼
+┌──────────┐    5. HTTP GET request for file         ┌──────────┐
+│          │──────────────────────────────────────────>│          │
+│  TS2 UI  │                                            │  Server  │
+│          │<──────────────────────────────────────────│          │
+└──────────┘    6. Server streams file data            └──────────┘
+     │              (with Content-Length header)
+     │
+     │ 7. Download in chunks (8 KB buffer)
+     │    Progress signals emitted
+     ▼
+  [████████████████████░░░] 85%
+     │
+     │ 8. Verify integrity
+     │ 9. Move to final location
+     ▼
+  data/simulation.ts2
+     │
+     │ 10. Success notification
+     ▼
+  "Download complete!"
+
+
+## Error Handling Flow
+
+         User Action
+              │
+              ▼
+      ┌───────────────┐
+      │  Try Network  │
+      │   Operation   │
+      └───────┬───────┘
+              │
+      ┌───────┴───────┐
+      │               │
+      ▼               ▼
+   Success         Error?
+      │               │
+      │         ┌─────┴─────┐
+      │         │           │
+      │         ▼           ▼
+      │    URLError    HTTPError
+      │         │           │
+      │    ┌────┴───┐  ┌────┴────┐
+      │    ▼        ▼  ▼         ▼
+      │  Timeout  Other 404    Other
+      │    │        │   │        │
+      │    └────────┴───┴────────┘
+      │              │
+      │         NetworkError
+      │              │
+      │         ┌────┴─────┐
+      │         │          │
+      │    Clean up    Emit signal
+      │    temp files     │
+      │         │          │
+      │         └──────────┘
+      │              │
+      └──────────────┴──────────────┐
+                                     ▼
+                          ┌───────────────────┐
+                          │  Show Error Dialog│
+                          │  with clear       │
+                          │  message to user  │
+                          └───────────────────┘
+
+
+## File Operations
+
+Download Process:
+    1. Create temp file: data/simulation.ts2.tmp
+    2. Download to temp file
+    3. Verify integrity
+    4. Move: temp → data/simulation.ts2
+    5. Clean up on error
+
+Settings Storage:
+    1. User changes setting
+    2. XSettings.set_xxx() called
+    3. QSettings.setValue() updates storage
+    4. QSettings.sync() persists to disk
+    5. On restart: QSettings.value() loads back
+
+
+## Integration Points
+
+Modified Files:
+  • ts2/mainwindow.py          (+25 lines)
+  • ts2/gui/dialogs.py          (+400 lines)
+  • ts2/xobjects/xsettings.py   (+120 lines modified/added)
+
+New Files:
+  • ts2/network/__init__.py
+  • ts2/network/downloadmanager.py
+
+Dependencies (all built-in):
+  • urllib.request  - HTTP communication
+  • urllib.error    - Error types
+  • socket         - Timeout handling
+  • simplejson     - JSON parsing (already used in TS2)
+  • Qt.QtCore      - Signals/slots
+  • Qt.QtWidgets   - UI components
+
+
+## Backward Compatibility
+
+  Old TS2 Feature              New TS2 Feature
+┌──────────────────┐        ┌──────────────────┐
+│ Open Local Files │ ───────>│ Open Local Files │ (unchanged)
+│ Recent Files     │ ───────>│ Recent Files     │ (improved)
+│ Save Game        │ ───────>│ Save Game        │ (unchanged)
+│ Properties       │ ───────>│ Properties       │ (unchanged)
+│ Editor           │ ───────>│ Editor           │ (unchanged)
+└──────────────────┘        └──────────────────┘
+                                     │
+                                     │ NEW
+                                     ▼
+                            ┌──────────────────┐
+                            │ Download         │
+                            │ Simulations      │
+                            └──────────────────┘
+
+All existing features work exactly as before!
+Network feature is completely optional.
+
+
+## Security Model
+
+User Input → Validation → Network Operation → Verification → Storage
+
+Validations:
+  ✓ URL format check
+  ✓ File path sanitization
+  ✓ Disk space check
+  ✓ File existence check
+  ✓ Content type validation
+  ✓ JSON format validation
+  ✓ File integrity check
+
+Protection Against:
+  ✓ Directory traversal
+  ✓ Disk space exhaustion
+  ✓ Malformed JSON
+  ✓ Corrupted downloads
+  ✓ Network timeouts
+  ✓ Invalid URLs

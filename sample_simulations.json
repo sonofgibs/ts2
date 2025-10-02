@@ -1,0 +1,38 @@
+[
+    {
+        "name": "Liverpool Street Station",
+        "description": "A complex station simulation featuring Liverpool Street station with multiple platforms, intricate track layouts, and challenging service scheduling.",
+        "url": "http://example.com/simulations/liverpool-st.ts2",
+        "filename": "liverpool-st.ts2",
+        "size": "125 KB",
+        "author": "TS2 Community",
+        "version": "1.0"
+    },
+    {
+        "name": "Drain Junction",
+        "description": "A junction scenario with timing challenges and multiple converging routes. Test your signalling skills!",
+        "url": "http://example.com/simulations/drain.ts2",
+        "filename": "drain.ts2",
+        "size": "89 KB",
+        "author": "TS2 Community",
+        "version": "1.0"
+    },
+    {
+        "name": "Signal Test Circuit",
+        "description": "A simple test simulation for understanding signal behavior and basic train operations.",
+        "url": "http://example.com/simulations/signal-test.ts2",
+        "filename": "signal-test.ts2",
+        "size": "45 KB",
+        "author": "TS2 Community",
+        "version": "1.0"
+    },
+    {
+        "name": "French BAL Station",
+        "description": "A French railway station simulation with authentic signalling and operations.",
+        "url": "http://example.com/simulations/FR_BAL.ts2",
+        "filename": "FR_BAL.ts2",
+        "size": "78 KB",
+        "author": "TS2 Community",
+        "version": "1.0"
+    }
+]
