@@ -17,88 +17,55 @@
 #   Free Software Foundation, Inc.,
 #   59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #
-
-import io
-import os
-import signal
-import subprocess
-import tempfile
-import time
 import zipfile
-from os import path
-
-import simplejson as json
-import websocket
+import os
 
 from Qt import QtCore, QtGui, QtWidgets, Qt
-from ts2 import __PROJECT_WWW__, __PROJECT_HOME__, __PROJECT_BUGS__, \
-    __ORG_CONTACT__, __VERSION__, utils
-from ts2 import simulation
-from ts2.editor import editorwindow
-from ts2.gui import dialogs, trainlistview, servicelistview, widgets, \
-    opendialog, settingsdialog
+
+from ts2 import simulation, utils
+from ts2.gui import dialogs, trainlistview, servicelistview, widgets
 from ts2.scenery import placeitem
+from ts2.editor import editorwindow
 from ts2.utils import settings
-
-WS_TIMEOUT = 10
-
+from ts2.network import DataServerClient
 
 class MainWindow(QtWidgets.QMainWindow):
     """MainWindow Class"""
 
     simulationLoaded = QtCore.pyqtSignal(simulation.Simulation)
 
-    def __init__(self, args=None):
+    def __init__(self):
         super().__init__()
         MainWindow._self = self
-
-        self.fileName = None
-        self.simServer = args.server
-
-        if args:
-            settings.setDebug(args.debug)
-            if args.file:
-                # TODO absolute paths
-                self.fileName = args.file
-
         self.setObjectName("ts2_main_window")
         self.editorWindow = None
+        self.setWindowState(Qt.WindowMaximized)
         self.setGeometry(100, 100, 800, 600)
-        self.setWindowTitle(self.tr("ts2 - Train Signalling Simulation - %s")
-                            % __VERSION__)
+        self.setWindowTitle(self.tr("ts2 - Train Signalling Simulation"))
 
         # Simulation
         self.simulation = None
-        self.webSocket = None
-        self.serverPID = None
-        if settings.debug:
-            websocket.enableTrace(True)
 
         # Actions  ======================================
         self.openAction = QtWidgets.QAction(self.tr("&Open..."), self)
         self.openAction.setShortcut(QtGui.QKeySequence.Open)
         self.openAction.setToolTip(self.tr("Open a simulation or a "
                                            "previously saved game"))
-        self.openAction.triggered.connect(self.onOpenSimulation)
-
-        self.closeAction = QtWidgets.QAction(self.tr("&Close"))
-        self.closeAction.setShortcut(QtGui.QKeySequence.Close)
-        self.closeAction.setToolTip(self.tr("Close the current simulation"))
-        self.closeAction.triggered.connect(self.simulationClose)
+        self.openAction.triggered.connect(self.loadSimulation)
 
         self.openRecentAction = QtWidgets.QAction(self.tr("Recent"), self)
         menu = QtWidgets.QMenu()
         self.openRecentAction.setMenu(menu)
-        menu.triggered.connect(self.onRecent)
-
+        menu.triggered.connect(self.on_recent)
+        
+        
         self.saveGameAsAction = QtWidgets.QAction(self.tr("&Save game"), self)
         self.saveGameAsAction.setShortcut(QtGui.QKeySequence.SaveAs)
         self.saveGameAsAction.setToolTip(self.tr("Save the current game"))
         self.saveGameAsAction.triggered.connect(self.saveGame)
         self.saveGameAsAction.setEnabled(False)
 
-        # Properties
-        self.propertiesAction = QtWidgets.QAction(self.tr("Sim &Properties..."),
+        self.propertiesAction = QtWidgets.QAction(self.tr("&Properties..."),
                                                   self)
         self.propertiesAction.setShortcut(
             QtGui.QKeySequence(self.tr("Ctrl+P"))
@@ -107,44 +74,16 @@ class MainWindow(QtWidgets.QMainWindow):
         self.propertiesAction.triggered.connect(self.openPropertiesDialog)
         self.propertiesAction.setEnabled(False)
 
-        # Settings
-        self.settingsAction = QtWidgets.QAction(self.tr("Settings..."),
-                                                self)
-        self.settingsAction.setToolTip(self.tr("User Settings"))
-        self.settingsAction.triggered.connect(self.openSettingsDialog)
-
         self.quitAction = QtWidgets.QAction(self.tr("&Quit"), self)
         self.quitAction.setShortcut(QtGui.QKeySequence(self.tr("Ctrl+Q")))
         self.quitAction.setToolTip(self.tr("Quit TS2"))
         self.quitAction.triggered.connect(self.close)
 
-        self.editorAction = QtWidgets.QAction(self.tr("&Open Editor"), self)
+        self.editorAction = QtWidgets.QAction(self.tr("&Editor"), self)
         self.editorAction.setShortcut(QtGui.QKeySequence(self.tr("Ctrl+E")))
         self.editorAction.setToolTip(self.tr("Open the simulation editor"))
         self.editorAction.triggered.connect(self.openEditor)
 
-        self.editorCurrAction = QtWidgets.QAction(self.tr("&Edit"), self)
-        self.editorCurrAction.setToolTip(self.tr("Open this sim in editor"))
-        self.editorCurrAction.triggered.connect(self.onEditorCurrent)
-
-        # Web Links
-        self.actionGroupWwww = QtWidgets.QActionGroup(self)
-        self.actionGroupWwww.triggered.connect(self.onWwwAction)
-
-        self.aboutWwwHompage = QtWidgets.QAction(self.tr("&TS2 Homepage"), self)
-        self.aboutWwwHompage.setProperty("url", __PROJECT_WWW__)
-        self.actionGroupWwww.addAction(self.aboutWwwHompage)
-
-        self.aboutWwwProject = QtWidgets.QAction(self.tr("&TS2 Project"), self)
-        self.aboutWwwProject.setProperty("url", __PROJECT_HOME__)
-        self.actionGroupWwww.addAction(self.aboutWwwProject)
-
-        self.aboutWwwBugs = QtWidgets.QAction(self.tr("&TS2 Bugs && Feedback"),
-                                              self)
-        self.aboutWwwBugs.setProperty("url", __PROJECT_BUGS__)
-        self.actionGroupWwww.addAction(self.aboutWwwBugs)
-
-        # About
         self.aboutAction = QtWidgets.QAction(self.tr("&About TS2..."), self)
         self.aboutAction.setToolTip(self.tr("About TS2"))
         self.aboutAction.triggered.connect(self.showAboutBox)
@@ -153,126 +92,55 @@ class MainWindow(QtWidgets.QMainWindow):
         self.aboutQtAction.setToolTip(self.tr("About Qt"))
         self.aboutQtAction.triggered.connect(QtWidgets.QApplication.aboutQt)
 
-        # ===============================================
-        # Menus
+        self.downloadSimulationsAction = QtWidgets.QAction(
+            self.tr("&Download Simulations..."), self
+        )
+        self.downloadSimulationsAction.setShortcut(
+            QtGui.QKeySequence(self.tr("Ctrl+D"))
+        )
+        self.downloadSimulationsAction.setToolTip(
+            self.tr("Download new simulations from the server")
+        )
+        self.downloadSimulationsAction.triggered.connect(self.openDownloadDialog)
+
+        self.networkSettingsAction = QtWidgets.QAction(
+            self.tr("&Network Settings..."), self
+        )
+        self.networkSettingsAction.setToolTip(
+            self.tr("Configure network and download settings")
+        )
+        self.networkSettingsAction.triggered.connect(self.openNetworkSettings)
+
+        # Menus ======================================
 
         # FileMenu
         self.fileMenu = self.menuBar().addMenu(self.tr("&File"))
         self.fileMenu.addAction(self.openAction)
         self.fileMenu.addAction(self.openRecentAction)
+        self.fileMenu.addAction(self.downloadSimulationsAction)
+        self.fileMenu.addSeparator()
         self.fileMenu.addAction(self.saveGameAsAction)
-        self.fileMenu.addAction(self.closeAction)
         self.fileMenu.addSeparator()
         self.fileMenu.addAction(self.propertiesAction)
-        self.fileMenu.addAction(self.settingsAction)
+        self.fileMenu.addSeparator()
+        self.fileMenu.addAction(self.networkSettingsAction)
         self.fileMenu.addSeparator()
         self.fileMenu.addAction(self.quitAction)
 
         # Editor Menu
-        self.editorMenu = self.menuBar().addMenu(self.tr("&Editor"))
-        self.editorMenu.addAction(self.editorAction)
-        self.editorMenu.addAction(self.editorCurrAction)
-
+        self.editorMenu = self.menuBar().addAction(self.editorAction)
+        
         # Help Menu
         self.helpMenu = self.menuBar().addMenu(self.tr("&Help"))
-        self.helpMenu.addAction(self.aboutWwwHompage)
-        self.helpMenu.addAction(self.aboutWwwProject)
-        self.helpMenu.addAction(self.aboutWwwBugs)
-        self.helpMenu.addSeparator()
         self.helpMenu.addAction(self.aboutAction)
         self.helpMenu.addAction(self.aboutQtAction)
 
         self.menuBar().setCursor(Qt.PointingHandCursor)
 
-        # ==============================================================
-        # ToolBars
-
-        # =========
-        # Actions
-        tbar, tbg = self._make_toolbar_group(self.tr("Simulation"),
-                                             bg="#dddddd")
-        self.addToolBar(tbar)
-        tbg.addAction(self.openAction)
-        tbg.addAction(self.editorCurrAction)
-
-        # =========
-        # Speed
-        tbar, tbg = self._make_toolbar_group(self.tr("Speed"), bg="#aaaaaa")
-        self.addToolBar(tbar)
-
-        # Time factor spinBox
-        self.timeFactorSpinBox = QtWidgets.QSpinBox(self)
-        self.timeFactorSpinBox.setRange(1, 10)
-        self.timeFactorSpinBox.setSingleStep(1)
-        self.timeFactorSpinBox.setValue(1)
-        self.timeFactorSpinBox.setSuffix("x")
-        tbg.addWidget(self.timeFactorSpinBox)
-
-        # =========
-        # Zoom
-        tbar, tbg = self._make_toolbar_group(self.tr("Zoom"), bg="white")
-        self.addToolBar(tbar)
-        tbg.setMaximumWidth(300)
-
-        self.zoomWidget = widgets.ZoomWidget(self)
-        self.zoomWidget.valueChanged.connect(self.zoom)
-        tbg.addWidget(self.zoomWidget)
-
-        # =========
-        # Score
-        tbar, tbg = self._make_toolbar_group(self.tr("Penalty"), bg="#dddddd")
-        self.addToolBar(tbar)
-
-        # Score display
-        self.scoreDisplay = QtWidgets.QLCDNumber(self)
-        self.scoreDisplay.setFrameShape(QtWidgets.QFrame.NoFrame)
-        self.scoreDisplay.setFrameShadow(QtWidgets.QFrame.Plain)
-        self.scoreDisplay.setSegmentStyle(QtWidgets.QLCDNumber.Flat)
-        self.scoreDisplay.setNumDigits(5)
-        self.scoreDisplay.setMinimumHeight(30)
-        tbg.addWidget(self.scoreDisplay)
-
-        # =========
-        # Clock
-        tbar, tbg = self._make_toolbar_group(self.tr("Clock"), fg="Yellow",
-                                             bg="#444444")
-        self.addToolBar(tbar)
-
-        # Pause button
-        self.buttPause = QtWidgets.QToolButton(self)
-        self.buttPause.setText(self.tr("Pause"))
-        self.buttPause.setCheckable(True)
-        self.buttPause.setAutoRaise(True)
-        self.buttPause.setMaximumWidth(50)
-        self.buttPause.setChecked(True)
-        tbg.addWidget(self.buttPause)
-
-        # Clock Widget
-        self.clockWidget = widgets.ClockWidget(self)
-        tbg.addWidget(self.clockWidget)
-
-        # ====================
-        # Sim Title
-        tbar = QtWidgets.QToolBar()
-        tbar.setObjectName("toolbar_label_title")
-        tbar.setFloatable(False)
-        tbar.setMovable(False)
-        self.addToolBar(tbar)
-
-        self.lblTitle = QtWidgets.QLabel()
-        lbl_sty = "background: qlineargradient(x1: 0, y1: 0, x2: 1, y2: 0," \
-                  " stop: 0 #fefefe, stop: 1 #CECECE);"
-        lbl_sty += " color: #333333; font-size: 16pt; padding: 1px;"
-        self.lblTitle.setStyleSheet(lbl_sty)
-        self.lblTitle.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        self.lblTitle.setText("no sim loaded")
-        tbar.addWidget(self.lblTitle)
-        tbar.layout().setSizeConstraint(QtWidgets.QLayout.SetMaximumSize)
-
-        # ===============================================================
+        ##===========================================
         # Dock Widgets
 
-        # Train Info
+        ## Train Info
         self.trainInfoPanel = QtWidgets.QDockWidget(
             self.tr("Train Information"), self
         )
@@ -291,7 +159,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.trainInfoPanel.setWidget(self.trainInfoView)
         self.addDockWidget(Qt.RightDockWidgetArea, self.trainInfoPanel)
 
-        # Service Info
+        ## Service Info
         self.serviceInfoPanel = QtWidgets.QDockWidget(
             self.tr("Service Information"), self
         )
@@ -300,35 +168,13 @@ class MainWindow(QtWidgets.QMainWindow):
             QtWidgets.QDockWidget.DockWidgetMovable |
             QtWidgets.QDockWidget.DockWidgetFloatable
         )
-
-        sty = "background-color: #444444; color: white; padding: 2px;" \
-              " font-size: 10pt"
-        wid = QtWidgets.QScrollArea()
-        self.serviceInfoPanel.setWidget(wid)
-        grid = QtWidgets.QGridLayout()
-        wid.setLayout(grid)
-        self.lblServiceInfoCode = QtWidgets.QLabel()
-        self.lblServiceInfoCode.setStyleSheet(sty)
-        self.lblServiceInfoCode.setText("")
-        self.lblServiceInfoCode.setMaximumWidth(100)
-        grid.addWidget(self.lblServiceInfoCode, 0, 0)
-        self.lblServiceInfoDescription = QtWidgets.QLabel()
-        self.lblServiceInfoDescription.setText("")
-        self.lblServiceInfoDescription.setStyleSheet(sty)
-        self.lblServiceInfoDescription.setScaledContents(False)
-        grid.addWidget(self.lblServiceInfoDescription, 0, 1)
         self.serviceInfoView = QtWidgets.QTreeView(self)
         self.serviceInfoView.setItemsExpandable(False)
         self.serviceInfoView.setRootIsDecorated(False)
-        grid.addWidget(self.serviceInfoView, 1, 0, 1, 2)
-        self.serviceInfoPanel.setWidget(wid)
-        grid.setColumnStretch(0, 1)
-        grid.setColumnStretch(1, 4)
-        grid.setSpacing(0)
-        grid.setContentsMargins(0, 0, 0, 0)
+        self.serviceInfoPanel.setWidget(self.serviceInfoView)
         self.addDockWidget(Qt.RightDockWidgetArea, self.serviceInfoPanel)
 
-        # Stations + Places Info
+        ## Stations + Places Info
         self.placeInfoPanel = QtWidgets.QDockWidget(
             self.tr("Station Information"), self
         )
@@ -337,28 +183,14 @@ class MainWindow(QtWidgets.QMainWindow):
             QtWidgets.QDockWidget.DockWidgetMovable |
             QtWidgets.QDockWidget.DockWidgetFloatable
         )
-        wid = QtWidgets.QScrollArea()
-        self.placeInfoPanel.setWidget(wid)
-        hb = QtWidgets.QVBoxLayout()
-        wid.setLayout(hb)
-        self.lblPlaceInfoName = QtWidgets.QLabel()
-        self.lblPlaceInfoName.setStyleSheet(sty)
-        self.lblPlaceInfoName.setText("")
-        hb.addWidget(self.lblPlaceInfoName)
-
         self.placeInfoView = QtWidgets.QTreeView(self)
         self.placeInfoView.setItemsExpandable(False)
         self.placeInfoView.setRootIsDecorated(False)
         self.placeInfoView.setModel(placeitem.Place.selectedPlaceModel)
-        hb.addWidget(self.placeInfoView)
-
-        hb.setSpacing(0)
-        hb.setContentsMargins(0, 0, 0, 0)
-
-        self.placeInfoPanel.setWidget(wid)
+        self.placeInfoPanel.setWidget(self.placeInfoView)
         self.addDockWidget(Qt.RightDockWidgetArea, self.placeInfoPanel)
 
-        # Trains
+        ## Trains
         self.trainListPanel = QtWidgets.QDockWidget(self.tr("Trains"), self)
         self.trainListPanel.setFeatures(
             QtWidgets.QDockWidget.DockWidgetMovable |
@@ -370,7 +202,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.trainListPanel.setWidget(self.trainListView)
         self.addDockWidget(Qt.BottomDockWidgetArea, self.trainListPanel)
 
-        # Services
+        ## Services
         self.serviceListPanel = QtWidgets.QDockWidget(self.tr("Services"), self)
         self.serviceListPanel.setFeatures(
             QtWidgets.QDockWidget.DockWidgetMovable |
@@ -383,7 +215,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.addDockWidget(Qt.BottomDockWidgetArea, self.serviceListPanel)
         self.tabifyDockWidget(self.serviceListPanel, self.trainListPanel)
 
-        # Message Logger
+        ## Message Logger
         self.loggerPanel = QtWidgets.QDockWidget(self.tr("Messages"), self)
         self.loggerPanel.setFeatures(QtWidgets.QDockWidget.DockWidgetMovable |
                                      QtWidgets.QDockWidget.DockWidgetFloatable)
@@ -399,132 +231,104 @@ class MainWindow(QtWidgets.QMainWindow):
         self.loggerPanel.setWidget(self.loggerView)
         self.addDockWidget(Qt.BottomDockWidgetArea, self.loggerPanel)
 
-        # ===========================================
+
+        ##===========================================
         # Main Board
         self.board = QtWidgets.QWidget(self)
 
         # Canvas
-        self.view = widgets.XGraphicsView(self.board)
+        self.view = QtWidgets.QGraphicsView(self.board)
         self.view.setInteractive(True)
         self.view.setRenderHint(QtGui.QPainter.Antialiasing, False)
         self.view.setDragMode(QtWidgets.QGraphicsView.ScrollHandDrag)
         self.view.setPalette(QtGui.QPalette(Qt.black))
-        self.view.wheelChanged.connect(self.onWheelChanged)
+
+        # Panel
+        # Loaded with simulation
+        self.panel = widgets.Panel(self.board, self)
+        self.panel.zoomChanged.connect(self.zoom)
 
         # Display
         self.grid = QtWidgets.QVBoxLayout()
-        self.grid.setContentsMargins(0, 0, 0, 0)
         self.grid.addWidget(self.view)
+        self.grid.addWidget(self.panel)
         self.grid.setSpacing(0)
         self.board.setLayout(self.grid)
         self.setCentralWidget(self.board)
 
         # Editor
         self.editorOpened = False
-        self.setControlsDisabled(True)
 
-        self.refreshRecent()
-        settings.restoreWindow(self)
+        # Network status
+        self.setup_network_status()
 
-        if args and args.file:
-            if args.edit:
-                self.openEditor(args.file)
-                # else:
-                # here we call after window is shown
-        QtCore.QTimer.singleShot(100, self.onAfterShow)
+        self.refresh_recent()
+        settings.restore_window(self)
+
+        # DEBUG
+        # self.loadSimulation()
+        # self.openEditor()
+
+
 
     @staticmethod
     def instance():
         return MainWindow._self
 
     @QtCore.pyqtSlot()
-    def onAfterShow(self):
-        """Fires a few moments after window shows"""
-        if not settings.b(settings.INITIAL_SETUP, False):
-            self.openSettingsDialog()
-
-        if not self.fileName and settings.b(settings.LOAD_LAST, False):
-            actions = self.openRecentAction.menu().actions()
-            if actions:
-                self.fileName = actions[0].text()
-
-        if self.fileName:
-            self.loadSimulation(self.fileName)
-
-    def onOpenSimulation(self):
-        d = opendialog.OpenDialog(self)
-        d.openFile.connect(self.loadSimulation)
-        d.connectToServer.connect(self.connectToServer)
-        d.exec_()
-
-    @QtCore.pyqtSlot(str)
     def loadSimulation(self, fileName=None):
-        """This is where the simulation server is spawn"""
-        if fileName:
-            self.fileName = fileName
+        # ## DEBUG
+        # fileName = "C:\\Users\\nicolas\\Documents\\Progs\\GitHub\\ts2\\data\\drain.ts2"
+
+        if fileName == None:
+            # Include downloaded simulations directory in the file dialog
+            download_dir = settings.value("network/downloadDirectory", "")
+            start_dir = download_dir if os.path.exists(download_dir) else QtCore.QDir.currentPath()
+            
+            fileName, _ = QtWidgets.QFileDialog.getOpenFileName(
+                self,
+                self.tr("Open a simulation"),
+                start_dir,
+                self.tr("TS2 files (*.ts2 *.tsg *.json);;"
+                        "TS2 simulation files (*.ts2);;"
+                        "TS2 saved game files (*.tsg);;"
+                        "JSON simulation files (*.json)"))
+
+        if fileName != "":
+            QtWidgets.qApp.setOverrideCursor(Qt.WaitCursor)
+
+            if self.simulation is not None:
+                self.simulationDisconnect()
+                self.simulation = None
+            # try:
             if zipfile.is_zipfile(fileName):
                 with zipfile.ZipFile(fileName) as zipArchive:
-                    zipArchive.extract("simulation.json", path=tempfile.gettempdir())
-                fileName = path.join(tempfile.gettempdir(), "simulation.json")
-
-            QtWidgets.qApp.setOverrideCursor(Qt.WaitCursor)
-            logLevel = "info"
-            if settings.debug:
-                logLevel = "dbug"
-
-            if not self.simServer:
-                cmd = settings.serverLoc
+                    with zipArchive.open("simulation.json") as file:
+                        self.simulation = simulation.load(self, file)
             else:
-                cmd = self.simServer
-
-            self.simulationClose()
-            try:
-                serverCmd = subprocess.Popen([cmd, "-loglevel", logLevel, fileName])
-            except FileNotFoundError:
-                QtWidgets.qApp.restoreOverrideCursor()
-                QtWidgets.QMessageBox.critical(self, "Configuration Error",
-                                               "ts2-sim-server executable not found in the server directory.\n"
-                                               "Go to File->Settings to download it")
-                raise
-            except OSError as e:
-                QtWidgets.qApp.restoreOverrideCursor()
-                dialogs.ExceptionDialog.popupException(self, e)
-                raise
-            self.serverPID = serverCmd.pid
-            settings.addRecent(self.fileName)
-            time.sleep(1)
-            QtWidgets.qApp.restoreOverrideCursor()
-            self.connectToServer("localhost", "22222")
-        else:
-            self.onOpenSimulation()
-
-    def connectToServer(self, host, port):
-        QtWidgets.qApp.setOverrideCursor(Qt.WaitCursor)
-        self.webSocket = WebSocketController("ws://%s:%s/ws" % (host, port), self)
-        self.webSocket.connectionReady.connect(self.simulationLoad)
-
-    @QtCore.pyqtSlot()
-    def simulationLoad(self):
-        def load_sim(data):
-            simData = json.dumps(data)
-            self.simulation = simulation.load(self, io.StringIO(simData))
-            self.lblTitle.setText(self.simulation.option("title"))
+                with open(fileName) as file:
+                    self.simulation = simulation.load(self, file)
+                    settings.add_recent(fileName)
+            # except utils.FormatException as err:
+            #     QtWidgets.QMessageBox.critical(
+            #         self,
+            #         self.tr("Bad version of TS2 simulation file"),
+            #         str(err),
+            #         QtWidgets.QMessageBox.Ok
+            #     )
+            #     self.simulation = None
+            # except:
+            #     dialogs.ExceptionDialog.popupException(self)
+            #     self.simulation = None
+            # else:
             self.setWindowTitle(self.tr(
-                "ts2 - Train Signalling Simulator - %s") % self.simulation.option("title"))
-            self.simulationConnectSignals()
-            self.webSocket.sendRequest("server", "renotify")
+                "ts2 - Train Signalling Simulation - %s") % fileName)
+            self.simulationConnect()
             self.simulationLoaded.emit(self.simulation)
-
-            self.refreshRecent()
-            self.setControlsDisabled(False)
-
             QtWidgets.QApplication.restoreOverrideCursor()
 
-        self.webSocket.sendRequest("simulation", "dump", callback=load_sim)
-
-    def simulationConnectSignals(self):
+    def simulationConnect(self):
         """Connects the signals and slots to the simulation."""
-
         # Set models
         self.trainInfoView.setModel(self.simulation.selectedTrainModel)
         self.serviceInfoView.setModel(self.simulation.selectedServiceModel)
@@ -532,22 +336,18 @@ class MainWindow(QtWidgets.QMainWindow):
         # Set scene
         self.view.setScene(self.simulation.scene)
         # TrainListView
+        self.simulation.trainSelected.connect(
+            self.trainListView.updateTrainSelection
+        )
         self.trainListView.trainSelected.connect(
-            self.simulation.trainSelected
+            self.simulation.selectedTrainModel.setTrainByServiceCode
         )
-        self.simulation.trainSelected.connect(
-            self.simulation.selectedTrainModel.setTrainByTrainId
-        )
-        self.simulation.trainSelected.connect(
+        self.trainListView.trainSelected.connect(
             self.serviceListView.updateServiceSelection
         )
-        self.trainListView.trainSelected.connect(self.centerViewOnTrain)
         # ServiceListView
         self.serviceListView.serviceSelected.connect(
             self.simulation.selectedServiceModel.setServiceCode
-        )
-        self.serviceListView.serviceSelected.connect(
-            self.onServiceSelected
         )
         # TrainInfoView
         self.simulation.trainStatusChanged.connect(
@@ -556,30 +356,16 @@ class MainWindow(QtWidgets.QMainWindow):
         self.simulation.timeChanged.connect(
             self.trainInfoView.model().updateSpeed
         )
-        # Place view
-        placeitem.Place.selectedPlaceModel.modelReset.connect(
-            self.onPlaceSelected
-        )
         # MessageLogger
         self.simulation.messageLogger.rowsInserted.connect(
             self.loggerView.scrollToBottom
         )
         # Panel
-        self.simulation.timeChanged.connect(self.clockWidget.setTime)
-        self.simulation.simulationPaused.connect(self.checkPauseButton)
+        self.simulation.timeChanged.connect(self.panel.clock.setTime)
         self.simulation.scorer.scoreChanged.connect(
-            self.scoreDisplay.display
+            self.panel.scoreDisplay.display
         )
-        self.scoreDisplay.display(self.simulation.scorer.score)
-        self.simulation.timeFactorChanged.connect(self.timeFactorSpinBox.setValue)
-        self.buttPause.toggled.connect(self.simulation.pause)
-        self.timeFactorSpinBox.valueChanged.connect(
-            self.simulation.setTimeFactor
-        )
-        self.timeFactorSpinBox.setValue(
-            int(self.simulation.option("timeFactor"))
-        )
-
+        self.panel.scoreDisplay.display(self.simulation.scorer.score)
         # Menus
         self.saveGameAsAction.setEnabled(True)
         self.propertiesAction.setEnabled(True)
@@ -587,12 +373,9 @@ class MainWindow(QtWidgets.QMainWindow):
     def simulationDisconnect(self):
         """Disconnects the simulation for deletion."""
         # Unset models
-        self.trainListView.setModel(None)
         self.trainInfoView.setModel(None)
         self.serviceInfoView.setModel(None)
-        self.serviceListView.setModel(None)
         self.loggerView.setModel(None)
-        self.placeInfoView.setModel(None)
         # Unset scene
         self.view.setScene(None)
         # Disconnect signals
@@ -624,57 +407,15 @@ class MainWindow(QtWidgets.QMainWindow):
             self.simulation.scorer.scoreChanged.disconnect()
         except TypeError:
             pass
-        # Panel
-        try:
-            self.simulation.timeChanged.disconnect()
-        except TypeError:
-            pass
-        try:
-            self.simulation.simulationPaused.disconnect()
-        except TypeError:
-            pass
-        try:
-            self.simulation.scorer.scoreChanged.disconnect()
-        except TypeError:
-            pass
-        self.scoreDisplay.display(0)
-        try:
-            self.simulation.timeFactorChanged.disconnect()
-        except TypeError:
-            pass
-        try:
-            self.buttPause.toggled.disconnect()
-        except TypeError:
-            pass
-        try:
-            self.timeFactorSpinBox.valueChanged.disconnect()
-        except TypeError:
-            pass
-        self.timeFactorSpinBox.setValue(1)
-        self.buttPause.setChecked(True)
-
         # Menus
         self.saveGameAsAction.setEnabled(False)
         self.propertiesAction.setEnabled(False)
-        # Clock
-        self.clockWidget.setTime(QtCore.QTime())
-
-        self.webSocket.removeHandlers()
-
-    def simulationClose(self):
-        if self.simulation is not None:
-            self.simulationDisconnect()
-            self.simulation = None
-            self.fileName = None
-            if self.serverPID:
-                os.kill(self.serverPID, signal.SIGTERM)
-                self.serverPID = None
-            self.setControlsDisabled(True)
 
     @QtCore.pyqtSlot()
     def saveGame(self):
         """Saves the current game to file."""
         if self.simulation is not None:
+            self.panel.pauseButton.click()
             fileName, _ = QtWidgets.QFileDialog.getSaveFileName(
                 self,
                 self.tr("Save the simulation as"),
@@ -687,13 +428,12 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.simulation.saveGame(fileName)
                 # except:
                 #     dialogs.ExceptionDialog.popupException(self)
-                settings.addRecent(fileName)
                 QtWidgets.QApplication.restoreOverrideCursor()
 
     @QtCore.pyqtSlot(int)
     def zoom(self, percent):
         transform = QtGui.QTransform()
-        transform.scale(percent / 100, percent / 100)
+        transform.scale(percent/100, percent/100)
         self.view.setTransform(transform)
 
     @QtCore.pyqtSlot()
@@ -702,57 +442,50 @@ class MainWindow(QtWidgets.QMainWindow):
         QtWidgets.QMessageBox.about(self, self.tr("About TS2"), self.tr(
             "TS2 is a train signalling simulation.\n\n"
             "Version %s\n\n"
-            "Copyright 2008-%s, NPi (%s)\n"
-            "%s\n\n"
+            "Copyright 2008-2013, NPi (npi@users.sourceforge.net)\n"
+            "http://ts2.sourceforge.net\n\n"
             "TS2 is licensed under the terms of the GNU GPL v2\n""") %
-                                    (__VERSION__,
-                                     QtCore.QDate.currentDate().year(),
-                                     __ORG_CONTACT__,
-                                     __PROJECT_WWW__))
+            utils.TS2_VERSION)
         if self.editorOpened:
             self.editorWindow.activateWindow()
 
     @QtCore.pyqtSlot(QtCore.QPoint)
     def showContextMenu(self, pos):
-        if self.sender() == self.trainInfoView:
+        if self.sender() == self._trainInfoView:
             train = self.trainInfoView.model().train
             if train is not None:
                 train.showTrainActionsMenu(self.trainInfoView,
                                            self.trainInfoView.mapToGlobal(pos))
 
     @QtCore.pyqtSlot()
-    def onEditorCurrent(self):
-        if self.fileName:
-            self.openEditor(fileName=self.fileName)
-
-    @QtCore.pyqtSlot()
-    def openEditor(self, fileName=None):
+    def openEditor(self):
         """This slot opens the editor window if it is not already opened"""
         if not self.editorOpened:
-            self.editorWindow = editorwindow.EditorWindow(self, fileName=fileName)
+            self.editorWindow = editorwindow.EditorWindow(self)
             self.editorWindow.simulationConnect()
-            self.editorWindow.closed.connect(self.onEditorClosed)
+            self.editorWindow.closed.connect(self.editorIsClosed)
             self.editorOpened = True
             self.editorWindow.show()
         else:
             self.editorWindow.activateWindow()
 
     @QtCore.pyqtSlot()
-    def onEditorClosed(self):
+    def editorIsClosed(self):
         self.editorOpened = False
-
-    @QtCore.pyqtSlot(bool)
-    def checkPauseButton(self, paused):
-        self.buttPause.setChecked(paused)
 
     @QtCore.pyqtSlot()
     def openPropertiesDialog(self):
         """Pops-up the simulation properties dialog."""
         if self.simulation is not None:
+            paused = self.panel.pauseButton.isChecked()
+            if not paused:
+                self.panel.pauseButton.click()
             propertiesDialog = dialogs.PropertiesDialog(self, self.simulation)
             propertiesDialog.exec_()
+            if not paused:
+                self.panel.pauseButton.click()
 
-    @QtCore.pyqtSlot(str)
+    @QtCore.pyqtSlot(int)
     def openReassignServiceWindow(self, trainId):
         """Opens the reassign service window."""
         if self.simulation is not None:
@@ -760,222 +493,104 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.simulation, trainId
             )
 
-    @QtCore.pyqtSlot(str)
-    def openSplitTrainWindow(self, trainId):
-        """Opens the split train dialog window."""
-        if self.simulation is not None:
-            dialogs.SplitTrainDialog.getSplitIndexPopUp(
-                self.simulation.trains[trainId]
-            )
-
-    def refreshRecent(self):
+    def refresh_recent(self):
         """Reload the recent menu"""
         menu = self.openRecentAction.menu()
         menu.clear()
-        act = []
-        for fileName in settings.getRecent():
-            if not fileName:
-                continue
-            if os.path.exists(fileName):
-                act.append(menu.addAction(fileName))
+        act = None
+        for file_name in settings.get_recent():
+            if os.path.exists(file_name):
+                act = menu.addAction(file_name)
+        if act:
+            self.on_recent(act)
 
-    def onRecent(self, act):
+    def on_recent(self, act):
         """Open a  recent item"""
-        self.loadSimulation(fileName=act.iconText())
-
-    def closeEvent(self, event):
-        """Save window postions on close"""
-        settings.saveWindow(self)
-        settings.sync()
-        self.simulationClose()
-        if self.webSocket:
-            self.webSocket.wsThread.exit()
-        super().closeEvent(event)
-
-    def onWheelChanged(self, direction):
-        """Handle scrollwheel on canvas, sent from
-        :class:`~ts2.gui.widgets.XGraphicsView` """
-        percent = self.zoomWidget.spinBox.value()
-        self.zoomWidget.spinBox.setValue(percent + (direction * 10))
-
-    def onWwwAction(self, act):
-        url = act.property("url")
-        QtGui.QDesktopServices.openUrl(QtCore.QUrl(url))
-
-    def _make_toolbar_group(self, title, bg=None, fg=None):
-        """Creates a toolbar containing a `ToolBarGroup`"""
-        tbar = QtWidgets.QToolBar()
-        tbar.setObjectName("toolbar_" + title)
-        tbar.setFloatable(False)
-        tbar.setMovable(True)
-
-        tbg = widgets.ToolBarGroup(self, title=title, bg=bg, fg=fg)
-        tbar.addWidget(tbg)
-        return tbar, tbg
-
-    def onServiceSelected(self, serviceCode):
-        serv = self.simulation.service(serviceCode)
-        self.lblServiceInfoCode.setText(serviceCode)
-        self.lblServiceInfoDescription.setText(serv.description)
-
-    def onPlaceSelected(self):
-        place = placeitem.Place.selectedPlaceModel.place
-        if place:
-            self.lblPlaceInfoName.setText(place.name)
-
-    def setControlsDisabled(self, state):
-        if not state and self.fileName:
-            self.editorCurrAction.setDisabled(False)
-        else:
-            self.editorCurrAction.setDisabled(True)
-        self.zoomWidget.setDisabled(state)
-        self.timeFactorSpinBox.setDisabled(state)
-        self.buttPause.setDisabled(state)
-        self.clockWidget.setDisabled(state)
-
-    def openSettingsDialog(self):
-        d = settingsdialog.SettingsDialog(self)
-        d.exec_()
-
-    def centerViewOnTrain(self, trainId):
-        """Centers the graphics view on the given train."""
-        if self.simulation:
-            train = self.simulation.trains[int(trainId)]
-            if train.isOnScenery():
-                trackItem = train.trainHead.trackItem
-                self.view.centerOn(trackItem.graphicsItem)
+        self.loadSimulation( fileName=act.text() )
 
 
-def wsOnMessage(ws, message):
-    if settings.debug:
-        print("< %s" % message)
-    ws.onMessage(message)
-
-
-def wsOnError(ws, error):
-    print("WS Error", error)
-
-
-def wsOnClose(ws):
-    QtCore.qDebug("WS Closed")
-    ws.connectionClosed.emit()
-
-
-class WebSocketConnection(websocket.WebSocketApp, QtCore.QObject):
-
-    def __init__(self, controller, url):
-        websocket.WebSocketApp.__init__(self, url, on_message=wsOnMessage, on_error=wsOnError, on_close=wsOnClose)
-        QtCore.QObject.__init__(self)
-        self.controller = controller
-        self.ready = False
-
-    messageReceived = QtCore.pyqtSignal(str)
-    connectionReady = QtCore.pyqtSignal()
-    connectionClosed = QtCore.pyqtSignal()
-
-    def onMessage(self, message):
-        self.messageReceived.emit(message)
-
-
-class WebSocketController(QtCore.QObject):
-
-    def __init__(self, url, parent=None):
-        super().__init__(parent)
-        self._requests = []
-        self._callbacks = {}
-        self._handlers = {}
-        self._counter = 1
-        self.conn = WebSocketConnection(self, url)
-        self.conn.messageReceived.connect(self.executeCallback)
-        self.conn.connectionReady.connect(self.connectionReady)
-        self.conn.connectionClosed.connect(self.onClosed)
-
-        def login(w):
-            def setReady(msg):
-                if msg["status"] == "OK":
-                    w.connectionReady.emit()
-                else:
-                    raise Exception("Error while connecting to simulation server", msg["message"])
-
-            w.controller.sendRequest("server", "register", {"type": "client", "token": "client-secret"},
-                                     callback=setReady)
-
-        self.conn.on_open = login
-        self.wsThread = WebSocketThread(self.conn)
-        self.wsThread.start()
-
-    connectionReady = QtCore.pyqtSignal()
-
-    def sendRequest(self, obj, action, params=None, callback=None):
-        """Send a websocket request. Response will be handled by given callback.
-        :param obj: server object to call
-        :param action: server action to execute
-        :param params: parameters to send for action as dict
-        :param callback: function taking a msg dict as argument
+    def setup_network_status(self):
+        """Set up network status indicator in status bar."""
+        if not settings.value("ui/showNetworkStatus", type=bool):
+            return
+        
+        # Create status bar if not exists
+        status_bar = self.statusBar()
+        
+        # Network status widget
+        self.network_status_label = QtWidgets.QLabel()
+        self.network_status_label.setFrameStyle(
+            QtWidgets.QFrame.Panel | QtWidgets.QFrame.Sunken
+        )
+        status_bar.addPermanentWidget(self.network_status_label)
+        
+        # Create data client for status checking
+        self.data_client = DataServerClient(parent=self)
+        self.data_client.connectionStatusChanged.connect(
+            self.update_network_status
+        )
+        
+        # Initial status check
+        QtCore.QTimer.singleShot(1000, self.check_network_status)
+        
+        # Periodic status check (every 30 seconds)
+        self.network_timer = QtCore.QTimer(self)
+        self.network_timer.timeout.connect(self.check_network_status)
+        self.network_timer.start(30000)
+    
+    def check_network_status(self):
+        """Check the network connection status."""
+        if hasattr(self, 'data_client'):
+            self.data_client.test_connection()
+    
+    def update_network_status(self, is_connected: bool):
+        """Update the network status indicator.
+        
+        Args:
+            is_connected: True if connected to server
         """
-        data = {
-            "id": self._counter,
-            "object": obj,
-            "action": action,
-            "params": params,
-        }
-        msg = json.dumps(data)
-        if settings.debug:
-            print("> %s" % data)
-        self.conn.send(msg)
-        self._callbacks[self._counter] = callback
-        self._counter += 1
-
-    @QtCore.pyqtSlot(str)
-    def executeCallback(self, message):
-        """Call the callback with the given id and remove it from the registry.
-        :param message: raw JSON message received
-        """
-        msg = json.loads(message)
-        if msg["msgType"] == "response":
-            msgID = msg["id"]
-            msgData = msg["data"]
-            if msgID not in self._callbacks:
-                if settings.debug:
-                    print("msgID not in registry: %s" % msgID)
-                return
-            if self._callbacks[msgID]:
-                self._callbacks[msgID](msgData)
-            del self._callbacks[msgID]
-        elif msg["msgType"] == "notification":
-            msgData = msg["data"]
-            if self._handlers.get(msgData["name"]):
-                hData = self._handlers[msgData["name"]]
-                hData[1](hData[0], msgData["object"])
-
-    def registerHandler(self, eventName, sim, handler):
-        self.sendRequest("server", "addListener", params={"event": "%s" % eventName})
-        self._handlers[eventName] = (sim, handler)
-
-    def removeHandlers(self):
-        for eventName in self._handlers.keys():
-            self.sendRequest("server", "removeListener", params={"event": "%s" % eventName})
-            self._handlers = {}
-
-    def onClosed(self):
-        QtWidgets.QApplication.restoreOverrideCursor()
-        mainWindow = self.parent()
-        if not mainWindow.fileName:
-            # Only notify if we are connected to a network simulation
-            QtWidgets.QMessageBox.critical(
-                mainWindow,
-                mainWindow.tr("Connection closed"),
-                mainWindow.tr("The server closed the connection to the simulation."),
-                QtWidgets.QMessageBox.Ok
+        if not hasattr(self, 'network_status_label'):
+            return
+        
+        if is_connected:
+            self.network_status_label.setText(self.tr("Online"))
+            self.network_status_label.setStyleSheet(
+                "QLabel { color: green; padding: 2px; }"
             )
-        mainWindow.simulationClose()
+        else:
+            self.network_status_label.setText(self.tr("Offline"))
+            self.network_status_label.setStyleSheet(
+                "QLabel { color: red; padding: 2px; }"
+            )
+    
+    @QtCore.pyqtSlot()
+    def openDownloadDialog(self):
+        """Open the download simulations dialog."""
+        from ts2.gui.download_dialog import DownloadDialog
+        
+        dialog = DownloadDialog(self)
+        dialog.show()  # Non-modal to allow background downloads
+    
+    @QtCore.pyqtSlot()
+    def openNetworkSettings(self):
+        """Open the network settings dialog."""
+        from ts2.gui.network_settings_dialog import NetworkSettingsDialog
+        
+        dialog = NetworkSettingsDialog(self)
+        if dialog.exec_() == QtWidgets.QDialog.Accepted:
+            # Restart network status monitoring with new settings
+            if hasattr(self, 'data_client'):
+                self.data_client.set_server_url(
+                    settings.get_data_server_url()
+                )
+                self.check_network_status()
 
-
-class WebSocketThread(QtCore.QThread):
-
-    def __init__(self, ws, parent=None):
-        super(WebSocketThread, self).__init__(parent)
-        self.websocket = ws
-
-    def run(self):
-        self.websocket.run_forever()
+    def closeEvent( self, event ):
+        """Save window postions on close"""
+        # Cancel any active downloads before closing
+        if hasattr(self, 'data_client'):
+            self.data_client.cancel_all_downloads()
+        
+        settings.save_window( self )
+        settings.sync()
+        super().closeEvent(event)

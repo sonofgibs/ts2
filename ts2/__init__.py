@@ -19,56 +19,37 @@
 #
 
 ###############################################################
-# Please try and not include any imports here
-# As this file may be loaded in any enviroment
-# such as a packager, docs compile etc
+### Please try and not include any imports here
+### As this file may be laodes in any enviroment
+### such as a packager, docs compile etc
 ###############################################################
 
 
-__VERSION__ = "0.7.10"
-__SERVER_VERSION__ = "0.7.7"
-__FILE_FORMAT__ = "0.7"
-__APP_SHORT__ = "ts2"
+__VERSION__ = "0.6.0"
+__FILE_FORMAT__ = 0.6
+__APP_SHORT__ = "TS2"
 __APP_LONG__ = "Train Signalling Simulation"
-__APP_DESCRIPTION__ = "A railway simulation game where you have to dispatch trains across an area and keep them on " \
-                      "schedule"
+__APP_DESCRIPTION__ = "A railway simulation game where you have to dispatch trains across an area and keep them on schedule"
 
-__ORG_NAME__ = "TS2 Team"
-__ORG_CONTACT__ = "npiganeau@github.com"
+__ORG_NAME__ = "TS2 team"
+__ORG_CONTACT__ = "npiganeau"
 
 __PROJECT_DOMAIN__ = "ts2.github.io"
 __PROJECT_WWW__ = "http://ts2.github.io/"
 __PROJECT_HOME__ = "https://github.com/ts2"
-__PROJECT_BUGS__ = "https://github.com/ts2/ts2/issues"
-__PROJECT_API_DOCS__ = "http://docs-ts2.rhcloud.com/"
-
-__SIMULATIONS_REPO__ = "https://github.com/ts2/ts2-data"
-__SERVER_REPO__ = "https://github.com/ts2/ts2-sim-server"
-
-
-PLATFORMS_MAP = {
-    'linux': 'Linux',
-    'win32': 'Windows',
-    'darwin': 'Darwin',
-}
 
 
 def get_info():
-    """ts2 info
-
-    :rtype: `dict`
-    """
-    return dict(
-        version=__VERSION__,
-        server_version=__SERVER_VERSION__,
-        app_short=__APP_SHORT__,
-        app_long=__APP_LONG__,
-        app_description=__APP_DESCRIPTION__,
-        project_domain=__PROJECT_DOMAIN__,
-        project_www=__PROJECT_WWW__,
-        project_home=__PROJECT_HOME__,
-        project_bugs=__PROJECT_BUGS__,
-        project_api_docs=__PROJECT_API_DOCS__,
-        simulations_repo=__SIMULATIONS_REPO__,
-        server_repo=__SERVER_REPO__,
-    )
+	"""ts2 info
+	
+	 :rtype: `dict`
+	"""
+	return dict(
+		version = __VERSION__,
+		app_short = __APP_SHORT__,
+		app_long = __APP_LONG__,
+		app_description = __APP_DESCRIPTION__,
+		project_domain = __PROJECT_DOMAIN__,
+		project_www = __PROJECT_WWW__,
+		project_home = __PROJECT_HOME__
+	)
